@@ -1,5 +1,7 @@
 # Package source for Synology DSM
 
+> **Setup instructions and the package list, as a web page: [mattcarvercom.github.io/packages](https://mattcarvercom.github.io/packages/).**
+
 One Package Center source for these DSM 7 packages. Add it once and they appear under **Community**, with update notices.
 
 | Package | What it does |
