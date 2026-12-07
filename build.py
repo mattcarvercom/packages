@@ -190,7 +190,7 @@ code{{background:#8881;padding:.1em .3em;border-radius:3px}}td,th{{text-align:le
 <p>Add this source once and the packages below appear in Package Center under <b>Community</b>, with update notices.</p>
 <ol>
 <li>In DSM open <b>Package Center &rarr; Settings &rarr; Package Sources</b> and choose <b>Add</b>.</li>
-<li>Name it anything and enter <code>{url}</code>. If DSM does not accept that, use <code>{url}index.json</code>.</li>
+<li>Name it anything and enter <code>{url}index.json</code> (the address of the catalog; the bare site address is this page, not a catalog).</li>
 <li>Under <b>General</b> in the same Settings window, <b>Trust level</b> must allow publishers other than Synology.</li>
 <li>Open <b>Community</b>, pick a package and choose <b>Install</b>. DSM warns once per install that it is not from Synology.</li>
 </ol>

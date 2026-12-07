@@ -14,7 +14,7 @@ One Package Center source for these DSM 7 packages. Add it once and they appear 
 ## Add it to DSM
 
 1. Open **Package Center → Settings → Package Sources** and choose **Add**.
-2. Enter `https://mattcarvercom.github.io/packages/`. If DSM does not accept it, use `https://mattcarvercom.github.io/packages/index.json`.
+2. Enter `https://mattcarvercom.github.io/packages/index.json`. It must be the `index.json` address: the bare site address is a web page, and DSM then lists nothing.
 3. In the same Settings window, **Trust level** must allow publishers other than Synology.
 4. Open **Community**, choose a package and **Install**. DSM warns that it is not from Synology; that is expected for every package that is not.
 
@@ -35,7 +35,7 @@ python3 build.py --out _site --base-url https://mattcarvercom.github.io/packages
 
 ## Notes
 
-- A static site cannot answer per CPU the way a package server does. The WeTTY entries therefore carry an `arch` list each, and whether DSM picks the right one for your CPU is not verified. The other packages run on any CPU.
+- A static site cannot answer per CPU the way a package server does. The WeTTY entries therefore carry an `arch` list each, and DSM picks the one for its own CPU (checked on DSM 7.4.1, an x86-64 `epyc7002` NAS: it listed only the x64 build). The other packages run on any CPU.
 - Packages are the ones built from each repository's release; nothing is rebuilt or modified here.
 
 ## License
