@@ -2,13 +2,30 @@ import hashlib
 import io
 import json
 import os
+import struct
 import tarfile
 import tempfile
 import unittest
+import zlib
 
 import build
 
 BASE = "https://example.test/packages"
+
+
+def make_png(width, height, opaque_box, filt=0):
+    """An 8-bit RGBA PNG, transparent except for opaque_box = (l, t, r, b)."""
+    rows = b""
+    for y in range(height):
+        row = b"".join(
+            b"\x10\x20\x30\xff" if opaque_box[0] <= x < opaque_box[2] and opaque_box[1] <= y < opaque_box[3] else b"\0\0\0\0"
+            for x in range(width)
+        )
+        rows += bytes([filt]) + row  # filter type 0: raw rows
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 def make_spk(package="demo", version="1.0.0-1", arch="noarch", extra=(), png=b"\x89PNG"):
@@ -107,6 +124,18 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(build._short("One. Two. Three.", limit=8), "One.")
         self.assertEqual(build._short("One. Two. Three.", limit=9), "One. Two.")
         self.assertEqual(build._short("A very long single sentence without a stop", limit=5), "A very long single sentence without a stop")
+
+    def test_png_alpha_bbox(self):
+        self.assertEqual(build.png_alpha_bbox(make_png(20, 10, (3, 2, 15, 8))), (3, 2, 15, 8))
+        self.assertEqual(build.png_alpha_bbox(make_png(4, 4, (0, 0, 4, 4))), (0, 0, 4, 4))
+        self.assertIsNone(build.png_alpha_bbox(make_png(4, 4, (9, 9, 10, 10))))  # fully transparent
+        self.assertIsNone(build.png_alpha_bbox(b"not a png"))
+
+    def test_icons_with_margin_are_cropped_on_the_page(self):
+        spk = make_spk(png=make_png(256, 256, (32, 32, 224, 224)))
+        cat, spks, images = build.build_catalog([release("o/demo-spk", {"d.spk": spk})], BASE)
+        page = build.index_html(cat, BASE, images)
+        self.assertIn("width:64.0px;margin:-8.0px 0 0 -8.0px", page.replace("64px", "64.0px"))  # 48/192*256 = 64, 32*0.25 = 8
 
     def test_load_previous_missing_file(self):
         self.assertIsNone(build.load_previous("/nonexistent/index.json"))

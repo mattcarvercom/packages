@@ -18,9 +18,11 @@ import os
 import re
 import shutil
 import sys
+import struct
 import tarfile
 import urllib.error
 import urllib.request
+import zlib
 
 DEFAULT_BASE = "https://mattcarvercom.github.io/packages"
 
@@ -192,7 +194,8 @@ li{margin:.35rem 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:1rem}
 .pkg{display:flex;flex-direction:column;gap:.5rem}
 .head{display:flex;gap:.8rem;align-items:center}
-.head img{width:48px;height:48px;border-radius:10px;flex:none}
+.ico{display:block;width:48px;height:48px;border-radius:10px;overflow:hidden;flex:none}
+.ico img{display:block;max-width:none}
 .head b{display:block;font-size:1.05rem}
 .head span{color:var(--muted);font-size:.85rem}
 .pkg p{margin:0;color:var(--muted);font-size:.92rem;flex:1}
@@ -200,6 +203,58 @@ li{margin:.35rem 0}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 footer{margin-top:2.5rem;color:var(--muted);font-size:.85rem}
 """
+
+
+def png_alpha_bbox(data):
+    """(left, top, right, bottom) of the non-transparent pixels of an 8-bit RGBA or gray+alpha PNG, or None if it is another
+    kind of PNG. Used to crop the empty margin some icons carry, so every card shows its icon at the same size."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos, idat, header = 8, [], None
+    while pos + 8 <= len(data):
+        length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + length]
+        if kind == b"IHDR":
+            header = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            idat.append(body)
+        pos += 12 + length
+    if not header:
+        return None
+    width, height, depth, ctype, _, _, interlace = header
+    if depth != 8 or ctype not in (4, 6) or interlace:
+        return None
+    bpp = 4 if ctype == 6 else 2
+    raw = zlib.decompress(b"".join(idat))
+    stride = width * bpp
+    prev = bytearray(stride)
+    left, top, right, bottom = width, height, -1, -1
+    for y in range(height):
+        start = y * (stride + 1)
+        ftype = raw[start]
+        row = bytearray(raw[start + 1:start + 1 + stride])
+        for i in range(stride):
+            a = row[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            if ftype == 1:
+                row[i] = (row[i] + a) & 255
+            elif ftype == 2:
+                row[i] = (row[i] + b) & 255
+            elif ftype == 3:
+                row[i] = (row[i] + ((a + b) >> 1)) & 255
+            elif ftype == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                pred = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                row[i] = (row[i] + pred) & 255
+        for x in range(width):
+            if row[x * bpp + bpp - 1] > 16:
+                left, right = min(left, x), max(right, x)
+                top, bottom = min(top, y), max(bottom, y)
+        prev = row
+    if right < 0:
+        return None
+    return left, top, right + 1, bottom + 1
 
 
 def _short(text, limit=200):
@@ -220,7 +275,21 @@ def _file_label(entry):
     return m.group(1) if m else ".spk"
 
 
-def index_html(catalog, base):
+def _icon_html(url, png):
+    """The icon at 48 px, with any transparent margin cropped away (a square window onto the opaque part)."""
+    box = png_alpha_bbox(png) if png else None
+    src = html.escape(url, quote=True)
+    if not box:
+        return f'<span class="ico"><img src="{src}" alt="" loading="lazy" style="width:48px"></span>'
+    side = max(box[2] - box[0], box[3] - box[1])
+    scale = 48 / side
+    full = round(256 * scale, 2) if png else 48
+    x, y = round(box[0] * scale, 2), round(box[1] * scale, 2)
+    return (f'<span class="ico"><img src="{src}" alt="" loading="lazy" '
+            f'style="width:{full}px;margin:-{y}px 0 0 -{x}px"></span>')
+
+
+def index_html(catalog, base, images=None):
     groups = {}
     for e in catalog["packages"]:
         groups.setdefault(e["package"], []).append(e)
@@ -228,8 +297,8 @@ def index_html(catalog, base):
     for name, entries in groups.items():
         e = entries[0]
         repo = e["support_url"].rsplit("/issues", 1)[0]
-        icon = next((t for t in e["thumbnail"] if t.endswith("_72.png")), "")
-        img = f'<img src="{html.escape(icon, quote=True)}" alt="" loading="lazy">' if icon else ""
+        icon = next((t for t in e["thumbnail"] if t.endswith("_256.png")), "")
+        img = _icon_html(icon, (images or {}).get(f"{name}_256.png")) if icon else ""
         files = " &middot; ".join(
             f'<a href="{html.escape(x["link"], quote=True)}">{html.escape(_file_label(x))}</a>' for x in entries
         )
@@ -284,7 +353,7 @@ def write_site(out, catalog, spks, images, base):
         json.dump(catalog, f, indent=2, ensure_ascii=False)
         f.write("\n")
     with open(os.path.join(out, "index.html"), "w", encoding="utf-8") as f:
-        f.write(index_html(catalog, base))
+        f.write(index_html(catalog, base, images))
     open(os.path.join(out, ".nojekyll"), "w").close()
 
 
