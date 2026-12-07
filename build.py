@@ -398,23 +398,54 @@ def load_previous(where):
     return json.loads(raw)
 
 
+def _without_counts(catalog):
+    """The catalog without the download counts, which change whenever anyone downloads a package."""
+    return {"packages": [{k: v for k, v in e.items() if k != "download_count"} for e in catalog.get("packages", [])]}
+
+
+def site_unchanged(live_catalog, live_page, catalog, page):
+    """True when publishing would change nothing a user can see: the same catalog (ignoring download counts) and page."""
+    if live_catalog is None or live_page is None:
+        return False
+    return _without_counts(live_catalog) == _without_counts(catalog) and live_page == page
+
+
+def load_live_page(base):
+    try:
+        return fetch(base + "/index.html").decode("utf-8")
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            return None
+        raise
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--apps", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "apps.json"))
     ap.add_argument("--out", default="_site")
     ap.add_argument("--base-url", default=DEFAULT_BASE, help="public address of the site, no trailing slash")
     ap.add_argument("--previous", help="the live index.json (file or https URL) for the immutability check")
+    ap.add_argument("--force", action="store_true", help="report the site as changed even when it matches the live one")
     args = ap.parse_args(argv)
     base = args.base_url.rstrip("/")
     with open(args.apps, encoding="utf-8") as f:
         repos = json.load(f)["repos"]
     try:
-        catalog, spks, images = build_catalog(fetch_releases(repos), base, load_previous(args.previous))
+        previous = load_previous(args.previous)
+        catalog, spks, images = build_catalog(fetch_releases(repos), base, previous)
     except BuildError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
     write_site(args.out, catalog, spks, images, base)
     print(f"wrote {len(catalog['packages'])} catalog entries to {args.out}")
+    if args.previous:
+        # lets the workflow skip the Pages deploy when nothing a user can see would change
+        live_page = load_live_page(base) if previous is not None and args.previous.startswith("https://") else None
+        changed = args.force or not site_unchanged(previous, live_page, catalog, index_html(catalog, base, images))
+        print("changed: the site will be published" if changed else "unchanged: same as the live site, nothing to publish")
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                f.write(f"changed={'true' if changed else 'false'}\n")
     return 0
 
 

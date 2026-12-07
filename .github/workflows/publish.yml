@@ -2,7 +2,9 @@ name: publish
 
 # Builds the Package Center source (build.py) from the newest release of every repository in apps.json and publishes it
 # to GitHub Pages. Runs when this repo changes, every six hours (to pick up new releases) and on demand.
-# It refuses to publish a version whose bytes differ from the live catalog (see build.py).
+# It refuses to publish a version whose bytes differ from the live catalog (see build.py), and it skips the Pages deploy
+# when the result matches the live site (download counts aside), so a README change or an idle six-hour run republishes
+# nothing. "Run workflow" has a "force" option to publish anyway.
 on:
   push:
     branches: [main]
@@ -10,6 +12,11 @@ on:
   schedule:
     - cron: "23 */6 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Publish even when the site matches the live one"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,24 +28,28 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.site.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Unit tests
         run: python3 -m unittest -v test_build
       - name: Build the site
+        id: site
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 build.py --out _site --base-url "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}" --previous "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/index.json"
+          FORCE: ${{ inputs.force && '--force' || '' }}
+        run: python3 build.py $FORCE --out _site --base-url "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}" --previous "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/index.json"
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.site.outputs.changed == 'true'
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.site.outputs.changed == 'true'
         with:
           path: _site
 
   deploy:
     needs: build
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.build.outputs.changed == 'true'
     runs-on: ubuntu-24.04
     permissions:
       pages: write

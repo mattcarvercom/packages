@@ -137,6 +137,20 @@ class BuildTest(unittest.TestCase):
         page = build.index_html(cat, BASE, images)
         self.assertIn("width:64.0px;margin:-8.0px 0 0 -8.0px", page.replace("64px", "64.0px"))  # 48/192*256 = 64, 32*0.25 = 8
 
+    def test_site_unchanged_ignores_download_counts_only(self):
+        cat = {"packages": [{"package": "a", "version": "1-1", "download_count": 3}]}
+        counted = {"packages": [{"package": "a", "version": "1-1", "download_count": 9}]}
+        bumped = {"packages": [{"package": "a", "version": "1-2", "download_count": 3}]}
+        self.assertTrue(build.site_unchanged(cat, "<p>x</p>", counted, "<p>x</p>"))
+        self.assertFalse(build.site_unchanged(cat, "<p>x</p>", bumped, "<p>x</p>"), "a new version must publish")
+        self.assertFalse(build.site_unchanged(cat, "<p>x</p>", cat, "<p>y</p>"), "a changed page must publish")
+        self.assertFalse(build.site_unchanged(cat, "<p>x</p>", {"packages": []}, "<p>x</p>"), "a removed package must publish")
+
+    def test_site_unchanged_is_false_without_a_live_site(self):
+        cat = {"packages": []}
+        self.assertFalse(build.site_unchanged(None, "<p>x</p>", cat, "<p>x</p>"), "first publish")
+        self.assertFalse(build.site_unchanged(cat, None, cat, "<p>x</p>"), "live page missing")
+
     def test_load_previous_missing_file(self):
         self.assertIsNone(build.load_previous("/nonexistent/index.json"))
         self.assertIsNone(build.load_previous(None))
