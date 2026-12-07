@@ -197,7 +197,7 @@ li{margin:.35rem 0}
 .ico{display:block;width:48px;height:48px;border-radius:10px;overflow:hidden;flex:none}
 .ico img{display:block;max-width:none}
 .head b{display:block;font-size:1.05rem}
-.head span{color:var(--muted);font-size:.85rem}
+.head span{display:block;color:var(--muted);font-size:.85rem}
 .pkg p{margin:0;color:var(--muted);font-size:.92rem;flex:1}
 .links{display:flex;gap:.3rem .9rem;flex-wrap:wrap;font-size:.9rem;margin-top:.3rem}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
@@ -289,6 +289,14 @@ def _icon_html(url, png):
             f'style="width:{full}px;margin:-{y}px 0 0 -{x}px"></span>')
 
 
+def _downloads_html(entries):
+    """A second line, '12 downloads', summed over the per-CPU files of one package (nothing while it is zero)."""
+    n = sum(int(x.get("download_count") or 0) for x in entries)
+    if not n:
+        return ""
+    return f'<span title="Downloads of this version">{n} download{"" if n == 1 else "s"}</span>'
+
+
 def index_html(catalog, base, images=None):
     groups = {}
     for e in catalog["packages"]:
@@ -304,7 +312,7 @@ def index_html(catalog, base, images=None):
         )
         cards.append(
             '<article class="card pkg">'
-            f'<div class="head">{img}<div><b>{html.escape(e["dname"])}</b><span>version {html.escape(e["version"])}</span></div></div>'
+            f'<div class="head">{img}<div><b>{html.escape(e["dname"])}</b><span>version {html.escape(e["version"])}</span>{_downloads_html(entries)}</div></div>'
             f'<p>{html.escape(_short(e["desc"]))}</p>'
             f'<div class="links"><a href="{html.escape(repo, quote=True)}">Source</a><span>Download: {files}</span></div>'
             "</article>"
@@ -398,16 +406,11 @@ def load_previous(where):
     return json.loads(raw)
 
 
-def _without_counts(catalog):
-    """The catalog without the download counts, which change whenever anyone downloads a package."""
-    return {"packages": [{k: v for k, v in e.items() if k != "download_count"} for e in catalog.get("packages", [])]}
-
-
 def site_unchanged(live_catalog, live_page, catalog, page):
-    """True when publishing would change nothing a user can see: the same catalog (ignoring download counts) and page."""
+    """True when publishing would change nothing a user can see: the same catalog and the same page."""
     if live_catalog is None or live_page is None:
         return False
-    return _without_counts(live_catalog) == _without_counts(catalog) and live_page == page
+    return live_catalog == catalog and live_page == page
 
 
 def load_live_page(base):

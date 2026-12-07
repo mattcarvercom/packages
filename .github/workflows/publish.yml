@@ -3,8 +3,8 @@ name: publish
 # Builds the Package Center source (build.py) from the newest release of every repository in apps.json and publishes it
 # to GitHub Pages. Runs when this repo changes, every six hours (to pick up new releases) and on demand.
 # It refuses to publish a version whose bytes differ from the live catalog (see build.py), and it skips the Pages deploy
-# when the result matches the live site (download counts aside), so a push such as a README change republishes nothing.
-# The six-hour run always publishes, which refreshes the download counts on the page, and "Run workflow" has a "force"
+# when the result matches the live site, so a push such as a README change republishes nothing. The six-hour run always
+# publishes, which refreshes the download counts shown on the page, and "Run workflow" has a "force"
 # option to publish anyway.
 on:
   push:

@@ -137,14 +137,27 @@ class BuildTest(unittest.TestCase):
         page = build.index_html(cat, BASE, images)
         self.assertIn("width:64.0px;margin:-8.0px 0 0 -8.0px", page.replace("64px", "64.0px"))  # 48/192*256 = 64, 32*0.25 = 8
 
-    def test_site_unchanged_ignores_download_counts_only(self):
+    def test_site_unchanged_compares_catalog_and_page(self):
         cat = {"packages": [{"package": "a", "version": "1-1", "download_count": 3}]}
         counted = {"packages": [{"package": "a", "version": "1-1", "download_count": 9}]}
         bumped = {"packages": [{"package": "a", "version": "1-2", "download_count": 3}]}
-        self.assertTrue(build.site_unchanged(cat, "<p>x</p>", counted, "<p>x</p>"))
+        self.assertTrue(build.site_unchanged(cat, "<p>x</p>", dict(cat), "<p>x</p>"))
+        self.assertFalse(build.site_unchanged(cat, "<p>x</p>", counted, "<p>x</p>"), "the page shows counts, so a new count is a change")
         self.assertFalse(build.site_unchanged(cat, "<p>x</p>", bumped, "<p>x</p>"), "a new version must publish")
         self.assertFalse(build.site_unchanged(cat, "<p>x</p>", cat, "<p>y</p>"), "a changed page must publish")
         self.assertFalse(build.site_unchanged(cat, "<p>x</p>", {"packages": []}, "<p>x</p>"), "a removed package must publish")
+
+    def test_page_shows_download_counts(self):
+        def e(link, n):
+            return {"package": "w", "dname": "W", "version": "1-1", "support_url": "https://github.com/x/y/issues", "desc": "d.",
+                    "thumbnail": [], "link": link, "download_count": n}
+        page = build.index_html({"packages": [e("https://h/w_x64-7.2_1-1.spk", 3), e("https://h/w_aarch64-7.2_1-1.spk", 4)]}, BASE)
+        self.assertIn("<span>version 1-1</span><span title=\"Downloads of this version\">7 downloads</span>", page, "summed over the CPU files")
+        one = build.index_html({"packages": [e("https://h/w_x64-7.2_1-1.spk", 1)]}, BASE)
+        self.assertIn("1 download<", one, "singular")
+        none = build.index_html({"packages": [e("https://h/w_x64-7.2_1-1.spk", 0)]}, BASE)
+        self.assertNotIn("download</span>", none)
+        self.assertNotIn("downloads</span>", none, "nothing shown while the count is zero")
 
     def test_site_unchanged_is_false_without_a_live_site(self):
         cat = {"packages": []}
