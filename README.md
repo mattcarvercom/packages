@@ -1,0 +1,43 @@
+# Package source for Synology DSM
+
+One Package Center source for these DSM 7 packages. Add it once and they appear under **Community**, with update notices.
+
+| Package | What it does |
+|---|---|
+| [Custom Shortcuts](https://github.com/mattcarvercom/custom-shortcuts-spk) | Your own shortcuts in the DSM main menu |
+| [WeTTY](https://github.com/mattcarvercom/wetty-spk) | A web terminal as a DSM desktop window |
+| [File Light](https://github.com/mattcarvercom/file-light-spk) | A disk usage map for the DSM desktop |
+| [Dark Filter](https://github.com/mattcarvercom/dark-filter-spk) | A dark filter for the DSM desktop |
+| [Package Status](https://github.com/mattcarvercom/package-status-widget-spk) | A widget that tells you when a package is stopped |
+| [Container Manager widget](https://github.com/mattcarvercom/container-manager-widget-spk) | Your containers at a glance |
+
+## Add it to DSM
+
+1. Open **Package Center → Settings → Package Sources** and choose **Add**.
+2. Enter `https://mattcarvercom.github.io/packages/`. If DSM does not accept it, use `https://mattcarvercom.github.io/packages/index.json`.
+3. In the same Settings window, **Trust level** must allow publishers other than Synology.
+4. Open **Community**, choose a package and **Install**. DSM warns that it is not from Synology; that is expected for every package that is not.
+
+DSM checks sources about once a day; the refresh button in Package Center checks right away.
+
+## How it works
+
+- `apps.json` lists the repositories. The newest GitHub release of each (its `.spk` files and `SHA256SUMS`) is what gets published.
+- `build.py` (standard library only) checks every `.spk` against the release's `SHA256SUMS`, reads its `INFO` and icons, and writes the catalog (`index.json`), the files and a small instruction page.
+- A GitHub Action runs the tests and the build when this repo changes, every six hours, and on demand, then publishes to GitHub Pages.
+- **Versions are immutable.** DSM offers an update only when the version string changes, so a published version must never come back with different bytes. The build compares against the live catalog and fails if a package/version/file there has another md5. Publish a change as a new version (`SPK_VERS` or `SPK_REV`) in the package's repository.
+- To add a package, add its repository to `apps.json`. Nothing changes for people who already added the source.
+
+```sh
+python3 -m unittest test_build
+python3 build.py --out _site --base-url https://mattcarvercom.github.io/packages
+```
+
+## Notes
+
+- A static site cannot answer per CPU the way a package server does. The WeTTY entries therefore carry an `arch` list each, and whether DSM picks the right one for your CPU is not verified. The other packages run on any CPU.
+- Packages are the ones built from each repository's release; nothing is rebuilt or modified here.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
