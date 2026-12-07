@@ -3,8 +3,9 @@ name: publish
 # Builds the Package Center source (build.py) from the newest release of every repository in apps.json and publishes it
 # to GitHub Pages. Runs when this repo changes, every six hours (to pick up new releases) and on demand.
 # It refuses to publish a version whose bytes differ from the live catalog (see build.py), and it skips the Pages deploy
-# when the result matches the live site (download counts aside), so a README change or an idle six-hour run republishes
-# nothing. "Run workflow" has a "force" option to publish anyway.
+# when the result matches the live site (download counts aside), so a push such as a README change republishes nothing.
+# The six-hour run always publishes, which refreshes the download counts on the page, and "Run workflow" has a "force"
+# option to publish anyway.
 on:
   push:
     branches: [main]
@@ -38,7 +39,7 @@ jobs:
         id: site
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          FORCE: ${{ inputs.force && '--force' || '' }}
+          FORCE: ${{ (inputs.force || github.event_name == 'schedule') && '--force' || '' }}
         run: python3 build.py $FORCE --out _site --base-url "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}" --previous "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/index.json"
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
         if: github.event_name != 'pull_request' && steps.site.outputs.changed == 'true'
