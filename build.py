@@ -15,6 +15,7 @@ import html
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -171,32 +172,99 @@ def build_catalog(releases, base, previous=None):
     return {"packages": entries}, spks, images
 
 
+PAGE_CSS = """
+:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--fg:#1c2128;--muted:#5d6672;--line:#e1e5ea;--accent:#2878e6;--code:#eef1f5}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--card:#1d2127;--fg:#e6e9ee;--muted:#9aa4b0;--line:#2c323a;--accent:#6aa5ff;--code:#252a31}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 Roboto,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:56rem;margin:0 auto;padding:3rem 1.25rem 4rem}
+h1{font-size:2rem;margin:0 0 .35rem;letter-spacing:-.01em}
+.lead{color:var(--muted);margin:0 0 2rem;font-size:1.05rem}
+h2{font-size:1.15rem;margin:2.2rem 0 .8rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1.1rem 1.25rem}
+.url{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.url code{flex:1 1 18rem;background:var(--code);border-radius:8px;padding:.6rem .8rem;font:.95rem ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+button{font:inherit;background:var(--accent);color:#fff;border:0;border-radius:8px;padding:.55rem 1rem;cursor:pointer}
+button:hover{filter:brightness(1.1)}
+ol{margin:1rem 0 0;padding-left:1.3rem}
+li{margin:.35rem 0}
+.note{color:var(--muted);font-size:.9rem;margin:.9rem 0 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:1rem}
+.pkg{display:flex;flex-direction:column;gap:.5rem}
+.head{display:flex;gap:.8rem;align-items:center}
+.head img{width:48px;height:48px;border-radius:10px;flex:none}
+.head b{display:block;font-size:1.05rem}
+.head span{color:var(--muted);font-size:.85rem}
+.pkg p{margin:0;color:var(--muted);font-size:.92rem;flex:1}
+.links{display:flex;gap:.3rem .9rem;flex-wrap:wrap;font-size:.9rem;margin-top:.3rem}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+footer{margin-top:2.5rem;color:var(--muted);font-size:.85rem}
+"""
+
+
+def _short(text, limit=200):
+    """The first sentences of a description that fit in limit characters (at least one, whole)."""
+    text = " ".join(text.split())
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    out = ""
+    for sent in sentences:
+        if out and len(out) + 1 + len(sent) > limit:
+            break
+        out = (out + " " + sent).strip()
+    return out
+
+
+def _file_label(entry):
+    """'x64', 'aarch64' ... from a per-CPU file name such as wetty_x64-7.2_4.2.1-1.spk; '.spk' for a package for any CPU."""
+    m = re.search(r"_(x64|aarch64|armv7|armv5|ppc)-", entry["link"].rsplit("/", 1)[-1])
+    return m.group(1) if m else ".spk"
+
+
 def index_html(catalog, base):
-    rows = []
+    groups = {}
     for e in catalog["packages"]:
-        arch = " ".join(e.get("arch", ["any CPU"]))
-        rows.append(
-            f"<tr><td>{html.escape(e['dname'])}</td><td>{html.escape(e['version'])}</td><td>{html.escape(arch)}</td>"
-            f"<td><a href=\"{html.escape(e['link'], quote=True)}\">.spk</a></td></tr>"
+        groups.setdefault(e["package"], []).append(e)
+    cards = []
+    for name, entries in groups.items():
+        e = entries[0]
+        repo = e["support_url"].rsplit("/issues", 1)[0]
+        icon = next((t for t in e["thumbnail"] if t.endswith("_72.png")), "")
+        img = f'<img src="{html.escape(icon, quote=True)}" alt="" loading="lazy">' if icon else ""
+        files = " &middot; ".join(
+            f'<a href="{html.escape(x["link"], quote=True)}">{html.escape(_file_label(x))}</a>' for x in entries
         )
-    url = html.escape(base + "/")
+        cards.append(
+            '<article class="card pkg">'
+            f'<div class="head">{img}<div><b>{html.escape(e["dname"])}</b><span>version {html.escape(e["version"])}</span></div></div>'
+            f'<p>{html.escape(_short(e["desc"]))}</p>'
+            f'<div class="links"><a href="{html.escape(repo, quote=True)}">Source</a><span>Download: {files}</span></div>'
+            "</article>"
+        )
+    url = html.escape(base + "/index.json")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Package source for Synology DSM</title>
-<style>body{{font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem}}
-code{{background:#8881;padding:.1em .3em;border-radius:3px}}td,th{{text-align:left;padding:.25rem .8rem .25rem 0}}</style>
-</head><body>
+<style>{PAGE_CSS}</style>
+</head><body><main>
 <h1>Package source for Synology DSM</h1>
-<p>Add this source once and the packages below appear in Package Center under <b>Community</b>, with update notices.</p>
+<p class="lead">Add this source to Package Center once and these packages show up under <b>Community</b>, with update notices.</p>
+<section class="card">
+<div class="url"><code id="u">{url}</code><button type="button" id="c">Copy address</button></div>
 <ol>
 <li>In DSM open <b>Package Center &rarr; Settings &rarr; Package Sources</b> and choose <b>Add</b>.</li>
-<li>Name it anything and enter <code>{url}index.json</code> (the address of the catalog; the bare site address is this page, not a catalog).</li>
-<li>Under <b>General</b> in the same Settings window, <b>Trust level</b> must allow publishers other than Synology.</li>
-<li>Open <b>Community</b>, pick a package and choose <b>Install</b>. DSM warns once per install that it is not from Synology.</li>
+<li>Name it anything and paste the address above. It must be the <code>index.json</code> address.</li>
+<li>In the same window, <b>Trust level</b> must allow publishers other than Synology.</li>
+<li>Open <b>Community</b>, pick a package and choose <b>Install</b>.</li>
 </ol>
-<table><tr><th>Package</th><th>Version</th><th>CPU</th><th>File</th></tr>
-{chr(10).join(rows)}
-</table>
+<p class="note">DSM warns that these packages are not from Synology, as it does for every package that is not. It checks sources about once a day; the refresh button in Package Center checks right away.</p>
+</section>
+<h2>Packages</h2>
+<div class="grid">
+{chr(10).join(cards)}
+</div>
+<footer>Each package is built from the newest release of its repository. Nothing is rebuilt or changed here. <a href="https://github.com/mattcarvercom/packages">How this source works</a>.</footer>
+</main>
+<script>document.getElementById("c").onclick=function(){{var t=document.getElementById("u").textContent,b=this;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){{b.textContent="Copied"}},function(){{var r=document.createRange();r.selectNode(document.getElementById("u"));getSelection().removeAllRanges();getSelection().addRange(r);b.textContent="Press Ctrl+C"}})}}</script>
 </body></html>
 """
 

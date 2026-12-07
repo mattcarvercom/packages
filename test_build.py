@@ -103,6 +103,11 @@ class BuildTest(unittest.TestCase):
             self.assertIn(BASE + "/index.json", page)
             self.assertIn("Demo", page)
 
+    def test_short_description_keeps_whole_sentences(self):
+        self.assertEqual(build._short("One. Two. Three.", limit=8), "One.")
+        self.assertEqual(build._short("One. Two. Three.", limit=9), "One. Two.")
+        self.assertEqual(build._short("A very long single sentence without a stop", limit=5), "A very long single sentence without a stop")
+
     def test_load_previous_missing_file(self):
         self.assertIsNone(build.load_previous("/nonexistent/index.json"))
         self.assertIsNone(build.load_previous(None))
