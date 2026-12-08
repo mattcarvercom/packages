@@ -8,6 +8,7 @@ One Package Center source for these DSM 7 packages. Add it once and they appear 
 |---|---|
 | [Custom Shortcuts](https://github.com/mattcarvercom/custom-shortcuts-spk) | Your own shortcuts in the DSM main menu |
 | [WeTTY](https://github.com/mattcarvercom/wetty-spk) | A web terminal as a DSM desktop window |
+| [WeTTY Extensions](https://github.com/mattcarvercom/wetty-exts-spk) | Password-less sign-in for WeTTY (optional, needs WeTTY 4.2.1-3 or newer) |
 | [File Light](https://github.com/mattcarvercom/file-light-spk) | A disk usage map for the DSM desktop |
 | [Dark Filter](https://github.com/mattcarvercom/dark-filter-spk) | A dark filter for the DSM desktop |
 | [Package Status](https://github.com/mattcarvercom/package-status-widget-spk) | A widget that tells you when a package is stopped |
