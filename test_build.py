@@ -6,6 +6,8 @@ import struct
 import tarfile
 import tempfile
 import unittest
+import urllib.error
+from unittest import mock
 import zlib
 
 import build
@@ -158,6 +160,90 @@ class BuildTest(unittest.TestCase):
         none = build.index_html({"packages": [e("https://h/w_x64-7.2_1-1.spk", 0)]}, BASE)
         self.assertNotIn("download</span>", none)
         self.assertNotIn("downloads</span>", none, "nothing shown while the count is zero")
+
+    def test_ledger_starts_at_zero_and_counts_only_what_comes_after(self):
+        rels = [{"repo": "x/y", "counts": {"a.spk": 40, "old.spk": 9}, "fetched": {}}]
+        first = build.update_ledger(None, rels)
+        self.assertEqual({k: v["last"] for k, v in first["assets"].items()}, {"x/y/a.spk": 0, "x/y/old.spk": 0})
+        rels = [{"repo": "x/y", "counts": {"a.spk": 43, "old.spk": 9, "new.spk": 5}, "fetched": {"new.spk": 1}}]
+        second = build.update_ledger(first, rels)
+        got = {k: v["last"] for k, v in second["assets"].items()}
+        self.assertEqual(got, {"x/y/a.spk": 3, "x/y/old.spk": 0, "x/y/new.spk": 0},
+                         "3 real downloads of a.spk; new.spk was first seen at 5 and its own fetch is not claimed")
+        rels = [{"repo": "x/y", "counts": {"a.spk": 43, "old.spk": 9, "new.spk": 7}, "fetched": {}}]
+        third = build.update_ledger(second, rels)
+        self.assertEqual(third["assets"]["x/y/new.spk"]["last"], 1, "7 now, 5 at first sight, 1 of those was this build's own fetch")
+
+    def test_ledger_keeps_the_count_of_a_file_github_no_longer_lists(self):
+        led = {"version": 1, "assets": {"x/y/gone.spk": {"base": 0, "own": 0, "last": 12}}}
+        out = build.update_ledger(led, [{"repo": "x/y", "counts": {}, "fetched": {}}])
+        self.assertEqual(out["assets"]["x/y/gone.spk"]["last"], 12)
+
+    def test_ledger_totals_sum_all_versions_of_a_repo(self):
+        led = {"assets": {"x/y/a.spk": {"last": 3}, "x/y/b.spk": {"last": 4}, "p/q/c.spk": {"last": 1}}}
+        rels = [{"repo": "x/y", "files": {"a.spk": b"", "SHA256SUMS": b""}}]
+        self.assertEqual(build.ledger_counts(led, rels), {"x/y": 7, "p/q": 1})
+        self.assertEqual(rels[0]["downloads"], {"a.spk": 3})
+
+    def _fake_fetch(self, spk, digest, live):
+        calls = []
+        def fake(url):
+            calls.append(url)
+            if url.endswith("/releases/latest"):
+                assets = [{"name": "w.spk", "digest": digest, "browser_download_url": "https://rel/w.spk", "download_count": 5},
+                          {"name": "SHA256SUMS", "browser_download_url": "https://rel/SHA256SUMS"}]
+                return json.dumps({"tag_name": "v1", "assets": assets}).encode()
+            if "/releases?per_page" in url:
+                return json.dumps([{"assets": [{"name": "w.spk", "download_count": 5}]}]).encode()
+            if url == "https://pages/spk/w.spk":
+                if live is None:
+                    raise urllib.error.HTTPError(url, 404, "no", {}, None)
+                return live
+            if url == "https://rel/w.spk":
+                return spk
+            if url == "https://rel/SHA256SUMS":
+                return f"{hashlib.sha256(spk).hexdigest()}  w.spk\n".encode()
+            raise AssertionError(url)
+        return fake, calls
+
+    def test_unchanged_release_file_is_taken_from_the_site_not_downloaded(self):
+        spk = make_spk()
+        fake, calls = self._fake_fetch(spk, "sha256:" + hashlib.sha256(spk).hexdigest(), spk)
+        with mock.patch.object(build, "fetch", fake):
+            out = build.fetch_releases(["x/y"], "https://pages")
+        self.assertNotIn("https://rel/w.spk", calls)
+        self.assertNotIn("https://rel/SHA256SUMS", calls)
+        self.assertEqual(out[0]["fetched"], {})
+        self.assertEqual(out[0]["files"]["w.spk"], spk)
+        build.verify_sums(out[0]["files"]["SHA256SUMS"].decode(), {"w.spk": spk})
+
+    def test_new_or_changed_file_is_downloaded_and_recorded_as_fetched(self):
+        spk = make_spk()
+        digest = "sha256:" + hashlib.sha256(spk).hexdigest()
+        for live in (None, b"other bytes"):
+            fake, calls = self._fake_fetch(spk, digest, live)
+            with mock.patch.object(build, "fetch", fake):
+                out = build.fetch_releases(["x/y"], "https://pages")
+            self.assertIn("https://rel/w.spk", calls)
+            self.assertIn("https://rel/SHA256SUMS", calls, "a downloaded file is checked against the release's own sums")
+            self.assertEqual(out[0]["fetched"], {"w.spk": 1})
+
+    def test_release_without_a_digest_is_downloaded(self):
+        spk = make_spk()
+        fake, calls = self._fake_fetch(spk, "", spk)
+        with mock.patch.object(build, "fetch", fake):
+            out = build.fetch_releases(["x/y"], "https://pages")
+        self.assertEqual(out[0]["fetched"], {"w.spk": 1})
+
+    def test_page_shows_the_count_of_all_versions(self):
+        e = {"package": "w", "dname": "W", "version": "1-2", "support_url": "https://github.com/x/y/issues", "desc": "d.",
+             "thumbnail": [], "link": "https://h/w.spk", "download_count": 3}
+        page = build.index_html({"packages": [e]}, BASE, None, {"x/y": 10})
+        self.assertIn("3 downloads &middot; 10 in all versions</span>", page)
+        same = build.index_html({"packages": [e]}, BASE, None, {"x/y": 3})
+        self.assertNotIn("in all versions", same, "nothing extra while the total equals this version")
+        fresh = build.index_html({"packages": [{**e, "download_count": 0}]}, BASE, None, {"x/y": 6})
+        self.assertIn("0 downloads &middot; 6 in all versions", fresh)
 
     def test_site_unchanged_is_false_without_a_live_site(self):
         cat = {"packages": []}

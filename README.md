@@ -38,6 +38,8 @@ python3 build.py --out _site --base-url https://mattcarvercom.github.io/packages
 
 ## Notes
 
+- **Download counts** on the page are GitHub's download counts of the release files, minus what this build causes itself. Fetching a release file counts as a download, so the build takes a file from the live site when it is unchanged (checked against the digest GitHub reports) and records every file it does fetch in `downloads.json` on the site, and the page shows the rest: for the newest version and, once it is larger, for all versions. The counts started at zero when the ledger was introduced; what was counted before is not claimed. They count downloads of the release files only. A Package Center install downloads the copy hosted on this site, which GitHub does not count, so they miss installs from the Package Center source.
+
 - A static site cannot answer per CPU the way a package server does. The WeTTY entries therefore carry an `arch` list each, and DSM picks the one for its own CPU (checked on DSM 7.4.1, an x86-64 `epyc7002` NAS: it listed only the x64 build). The other packages run on any CPU.
 - Packages are the ones built from each repository's release; nothing is rebuilt or modified here.
 

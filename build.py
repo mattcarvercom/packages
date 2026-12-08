@@ -8,6 +8,11 @@ reads), spk/, images/ and index.html (instructions for people).
 Versions are immutable: DSM offers an update only when the version string changes, so a version that is already in the
 published catalog must not come back with different bytes. --previous points at the live catalog (a file or URL) and the
 build fails if any package/version/file there now has another md5.
+
+Download counts: GitHub counts every fetch of a release asset, including this build's own. So a file that is already on
+the live site with the digest GitHub reports for the asset is taken from the site instead of the release, and the
+files that are fetched are recorded in downloads.json (the ledger, kept on the site). The page shows GitHub's count minus
+the count when the ledger first saw the file minus this build's own fetches, for this version and for all versions.
 """
 import argparse
 import hashlib
@@ -289,15 +294,20 @@ def _icon_html(url, png):
             f'style="width:{full}px;margin:-{y}px 0 0 -{x}px"></span>')
 
 
-def _downloads_html(entries):
-    """A second line, '12 downloads', summed over the per-CPU files of one package (nothing while it is zero)."""
+def _downloads_html(entries, total=None):
+    """A second line, '12 downloads', summed over the per-CPU files of one package (nothing while it is zero). With the
+    count of all versions of the package it reads '12 downloads &middot; 40 in all versions' while that is larger."""
     n = sum(int(x.get("download_count") or 0) for x in entries)
+    plural = "" if n == 1 else "s"
+    if total and total > n:
+        return (f'<span title="Downloads of this version, and of all versions">{n} download{plural} &middot; '
+                f'{total} in all versions</span>')
     if not n:
         return ""
-    return f'<span title="Downloads of this version">{n} download{"" if n == 1 else "s"}</span>'
+    return f'<span title="Downloads of this version">{n} download{plural}</span>'
 
 
-def index_html(catalog, base, images=None):
+def index_html(catalog, base, images=None, totals=None):
     groups = {}
     for e in catalog["packages"]:
         groups.setdefault(e["package"], []).append(e)
@@ -312,7 +322,7 @@ def index_html(catalog, base, images=None):
         )
         cards.append(
             '<article class="card pkg">'
-            f'<div class="head">{img}<div><b>{html.escape(e["dname"])}</b><span>version {html.escape(e["version"])}</span>{_downloads_html(entries)}</div></div>'
+            f'<div class="head">{img}<div><b>{html.escape(e["dname"])}</b><span>version {html.escape(e["version"])}</span>{_downloads_html(entries, (totals or {}).get(repo.replace("https://github.com/", "")))}</div></div>'
             f'<p>{html.escape(_short(e["desc"]))}</p>'
             f'<div class="links"><a href="{html.escape(repo, quote=True)}">Source</a><span>Download: {files}</span></div>'
             "</article>"
@@ -346,7 +356,7 @@ def index_html(catalog, base, images=None):
 """
 
 
-def write_site(out, catalog, spks, images, base):
+def write_site(out, catalog, spks, images, base, ledger=None, totals=None):
     if os.path.isdir(out):
         shutil.rmtree(out)
     os.makedirs(os.path.join(out, "spk"))
@@ -361,7 +371,11 @@ def write_site(out, catalog, spks, images, base):
         json.dump(catalog, f, indent=2, ensure_ascii=False)
         f.write("\n")
     with open(os.path.join(out, "index.html"), "w", encoding="utf-8") as f:
-        f.write(index_html(catalog, base, images))
+        f.write(index_html(catalog, base, images, totals))
+    if ledger is not None:
+        with open(os.path.join(out, LEDGER), "w", encoding="utf-8") as f:
+            json.dump(ledger, f, indent=1, sort_keys=True)
+            f.write("\n")
     open(os.path.join(out, ".nojekyll"), "w").close()
 
 
@@ -378,18 +392,96 @@ def fetch(url):
         return resp.read()
 
 
-def fetch_releases(repos):
+def _sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def fetch_published(base, name):
+    """The copy of a package file that is already on the live site, or None. Fetching it is not a download of the release."""
+    try:
+        return fetch(f"{base}/spk/{name}")
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            return None
+        raise
+
+
+def fetch_releases(repos, base):
+    """The newest release of every repository (its .spk files and SHA256SUMS), plus the GitHub download count of every
+    .spk of every release. A file that is already on the live site and has the digest GitHub reports for the release asset
+    is taken from the site, because fetching a release asset counts as a download and this build would otherwise count
+    itself (every run, every six hours). The files fetched from the release are listed in "fetched" so the ledger can
+    subtract them."""
     out = []
     for repo in repos:
-        rel = json.loads(fetch(f"https://api.github.com/repos/{repo}/releases/latest"))
-        files, downloads = {}, {}
-        for asset in rel["assets"]:
-            if asset["name"].endswith(".spk") or asset["name"] == "SHA256SUMS":
-                files[asset["name"]] = fetch(asset["browser_download_url"])
-                downloads[asset["name"]] = asset.get("download_count", 0)
-        print(f"{repo}: {rel['tag_name']}, {len(files) - 1} package file(s)")
-        out.append({"repo": repo, "files": files, "downloads": downloads})
+        latest = json.loads(fetch(f"https://api.github.com/repos/{repo}/releases/latest"))
+        counts, page = {}, 1
+        while True:
+            batch = json.loads(fetch(f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}"))
+            for rel in batch:
+                for a in rel["assets"]:
+                    if a["name"].endswith(".spk"):
+                        counts[a["name"]] = a.get("download_count", 0)
+            if len(batch) < 100:
+                break
+            page += 1
+        assets = {a["name"]: a for a in latest["assets"]}
+        files, fetched, from_release = {}, {}, False
+        for name, a in assets.items():
+            if not name.endswith(".spk"):
+                continue
+            digest = a.get("digest") or ""
+            want = digest[len("sha256:"):] if digest.startswith("sha256:") else None
+            data = fetch_published(base, name) if want else None
+            if data is None or _sha256(data) != want:
+                data = fetch(a["browser_download_url"])
+                fetched[name] = fetched.get(name, 0) + 1
+                from_release = True
+            files[name] = data
+        if "SHA256SUMS" in assets:
+            if from_release or not files:
+                files["SHA256SUMS"] = fetch(assets["SHA256SUMS"]["browser_download_url"])
+            else:   # nothing was fetched from the release: every file already matches the digest GitHub reports for it
+                files["SHA256SUMS"] = "".join(f"{_sha256(d)}  {n}\n" for n, d in sorted(files.items())).encode()
+        print(f"{repo}: {latest['tag_name']}, {len(files) - 1} package file(s), {len(fetched)} fetched from the release")
+        out.append({"repo": repo, "files": files, "counts": counts, "fetched": fetched, "downloads": {}})
     return out
+
+
+LEDGER = "downloads.json"
+
+
+def update_ledger(previous, releases):
+    """The download ledger, kept on the site as downloads.json: for every .spk of every release, GitHub's count when this
+    ledger first saw the file ("base", so what happened before is not claimed), how many times this build fetched the file
+    itself ("own", subtracted), and the resulting count of other downloads ("last"). The ledger starts at zero the first
+    time it is made. A file that GitHub no longer lists keeps the count it had."""
+    prev = (previous or {}).get("assets", {})
+    assets = {}
+    for rel in releases:
+        for name, count in rel["counts"].items():
+            key = f"{rel['repo']}/{name}"
+            now = rel["fetched"].get(name, 0)
+            old = prev.get(key)
+            if old is None:
+                assets[key] = {"base": count, "own": now, "last": 0}
+            else:
+                assets[key] = {"base": old["base"], "own": old["own"] + now, "last": max(0, count - old["base"] - old["own"])}
+    for key, old in prev.items():
+        assets.setdefault(key, old)
+    return {"version": 1, "assets": assets}
+
+
+def ledger_counts(ledger, releases):
+    """Sets each release's per-file "downloads" from the ledger, and returns {repo: downloads of all its versions}."""
+    assets = ledger["assets"]
+    for rel in releases:
+        rel["downloads"] = {n: assets[f"{rel['repo']}/{n}"]["last"] for n in rel["files"] if n.endswith(".spk")}
+    totals = {}
+    for key, v in assets.items():
+        repo = key.rsplit("/", 1)[0]
+        totals[repo] = totals.get(repo, 0) + v["last"]
+    return totals
 
 
 def load_previous(where):
@@ -435,16 +527,20 @@ def main(argv=None):
         repos = json.load(f)["repos"]
     try:
         previous = load_previous(args.previous)
-        catalog, spks, images = build_catalog(fetch_releases(repos), base, previous)
+        live_ledger = load_previous(args.previous.rsplit("/", 1)[0] + "/" + LEDGER) if args.previous else None
+        releases = fetch_releases(repos, base)
+        ledger = update_ledger(live_ledger, releases)
+        totals = ledger_counts(ledger, releases)
+        catalog, spks, images = build_catalog(releases, base, previous)
     except BuildError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
-    write_site(args.out, catalog, spks, images, base)
+    write_site(args.out, catalog, spks, images, base, ledger, totals)
     print(f"wrote {len(catalog['packages'])} catalog entries to {args.out}")
     if args.previous:
         # lets the workflow skip the Pages deploy when nothing a user can see would change
         live_page = load_live_page(base) if previous is not None and args.previous.startswith("https://") else None
-        changed = args.force or not site_unchanged(previous, live_page, catalog, index_html(catalog, base, images))
+        changed = args.force or live_ledger != ledger or not site_unchanged(previous, live_page, catalog, index_html(catalog, base, images, totals))
         print("changed: the site will be published" if changed else "unchanged: same as the live site, nothing to publish")
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
