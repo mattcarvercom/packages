@@ -11,6 +11,8 @@ One Package Center source for these DSM 7 packages. Add it once and they appear 
 | [Dark Filter](https://github.com/mattcarvercom/dark-filter-spk) | A dark filter for the DSM desktop |
 | [Package Status](https://github.com/mattcarvercom/package-status-widget-spk) | A widget that tells you when a package is stopped |
 | [Container Manager widget](https://github.com/mattcarvercom/container-manager-widget-spk) | Your containers at a glance |
+| [WeTTY Edge](https://github.com/mattcarvercom/wetty-spk) | A web terminal as a DSM desktop window. The edge build, next to the SynoCommunity WeTTY |
+| [WeTTY Extensions Edge](https://github.com/mattcarvercom/wetty-exts-spk) | Password-less sign-in for WeTTY Edge (optional) |
 
 ## Add it to DSM
 

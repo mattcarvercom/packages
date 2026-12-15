@@ -4,6 +4,8 @@
     "mattcarvercom/file-light-spk",
     "mattcarvercom/dark-filter-spk",
     "mattcarvercom/package-status-widget-spk",
-    "mattcarvercom/container-manager-widget-spk"
+    "mattcarvercom/container-manager-widget-spk",
+    "mattcarvercom/wetty-spk",
+    "mattcarvercom/wetty-exts-spk"
   ]
 }
